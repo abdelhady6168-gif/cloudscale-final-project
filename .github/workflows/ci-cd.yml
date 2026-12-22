@@ -1,0 +1,75 @@
+name: CI/CD
+
+on:
+  push:
+
+permissions:
+  contents: read
+
+env:
+  ACR_NAME: abdulhadiyahya5197
+  IMAGE: cloudscale-app
+  RESOURCE_GROUP: abdulhadi-yahya-final-rg
+  AKS_NAME: abdulhadi-yahya-aks
+
+jobs:
+  # Job 1: runs on every push
+  build-and-test:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Get the code
+        uses: actions/checkout@v7
+
+      - name: Build the image
+        run: docker build -t $IMAGE:test .
+
+      - name: Test the container
+        run: |
+          docker run -d --name test -p 8080:80 $IMAGE:test
+          sleep 5
+          curl --fail http://localhost:8080/health
+          curl --fail http://localhost:8080/ | grep "Abdulhadi Fathi"
+
+  # Job 2: only on main
+  push-to-acr:
+    needs: build-and-test
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    steps:
+      - name: Get the code
+        uses: actions/checkout@v7
+
+      - name: Log in to Azure
+        uses: azure/login@v3
+        with:
+          creds: '{"clientId":"${{ secrets.AZURE_CLIENT_ID }}","clientSecret":"${{ secrets.AZURE_CLIENT_SECRET }}","subscriptionId":"${{ secrets.AZURE_SUBSCRIPTION_ID }}","tenantId":"${{ secrets.AZURE_TENANT_ID }}"}'
+
+      - name: Build and push the image
+        run: |
+          az acr login --name $ACR_NAME
+          docker build -t $ACR_NAME.azurecr.io/$IMAGE:$GITHUB_SHA -t $ACR_NAME.azurecr.io/$IMAGE:latest .
+          docker push --all-tags $ACR_NAME.azurecr.io/$IMAGE
+
+  # Job 3: waits for manual approval
+  deploy-to-aks:
+    needs: push-to-acr
+    runs-on: ubuntu-latest
+    environment: production
+    steps:
+      - name: Get the code
+        uses: actions/checkout@v7
+
+      - name: Log in to Azure
+        uses: azure/login@v3
+        with:
+          creds: '{"clientId":"${{ secrets.AZURE_CLIENT_ID }}","clientSecret":"${{ secrets.AZURE_CLIENT_SECRET }}","subscriptionId":"${{ secrets.AZURE_SUBSCRIPTION_ID }}","tenantId":"${{ secrets.AZURE_TENANT_ID }}"}'
+
+      - name: Connect to AKS
+        run: az aks get-credentials --resource-group $RESOURCE_GROUP --name $AKS_NAME
+
+      - name: Deploy the new image
+        run: |
+          sed -i "s|$IMAGE:latest|$IMAGE:$GITHUB_SHA|" k8s/deployment.yaml
+          kubectl apply -f k8s/
+          kubectl rollout status deployment/cloudscale-app --timeout=180s
+          kubectl get service cloudscale-service
