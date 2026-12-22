@@ -1,0 +1,43 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: cloudscale-app
+  labels:
+    app: cloudscale-app
+spec:
+  replicas: 3
+  selector:
+    matchLabels:
+      app: cloudscale-app
+  template:
+    metadata:
+      labels:
+        app: cloudscale-app
+    spec:
+      containers:
+        - name: cloudscale-app
+          # The pipeline replaces "latest" with the commit ID
+          image: abdulhadiyahya5197.azurecr.io/cloudscale-app:latest
+          ports:
+            - containerPort: 80
+          resources:
+            requests:
+              cpu: 50m
+              memory: 32Mi
+            limits:
+              cpu: 200m
+              memory: 128Mi
+          # Is the pod ready to receive visitors?
+          readinessProbe:
+            httpGet:
+              path: /health
+              port: 80
+            initialDelaySeconds: 3
+            periodSeconds: 5
+          # Is the pod still alive? If not, Kubernetes restarts it
+          livenessProbe:
+            httpGet:
+              path: /health
+              port: 80
+            initialDelaySeconds: 10
+            periodSeconds: 10
